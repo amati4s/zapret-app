@@ -4,25 +4,36 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Версия релиза без префикса v (например 1.4.0 или 1.4.0-rc.1)"
+        description: "Версия без префикса v (например 2.0.0 или 2.1.0-rc.1)"
         required: true
         type: string
       draft:
-        description: "Создать релиз как черновик (Draft release)"
+        description: "Создать релиз как черновик"
         required: true
         default: true
         type: boolean
       description:
-        description: "Описание релиза (попадет в GitHub Release и release-info.json)"
+        description: "Описание релиза (если пусто — сформировать автоматически)"
         required: false
         type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-portable-exe
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
   build-and-release:
     runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
 
     steps:
       - name: Checkout
@@ -30,192 +41,120 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Resolve release version
+      - name: Validate release version and tag
         id: meta
-        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
-
-          if ("${{ github.ref }}" -ne "refs/heads/main") {
+          if ($env:GITHUB_REF -ne "refs/heads/main") {
             throw "Workflow нужно запускать из ветки main."
           }
 
-          $version = "${{ github.event.inputs.version }}".Trim()
-          $semverPattern = '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
-          if (-not ($version -match $semverPattern)) {
-            throw "Некорректная версия: $version"
+          $version = $env:RELEASE_VERSION.Trim()
+          $number = '(?:0|[1-9][0-9]*)'
+          $pre = '(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          $pattern = "^($number)\.($number)\.($number)(?:-$pre(?:\.$pre)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+          if ($version -cnotmatch $pattern) {
+            throw "Некорректная версия SemVer: $version"
+          }
+          foreach ($part in $Matches[1], $Matches[2], $Matches[3]) {
+            if ([decimal]$part -gt 65535) {
+              throw "Компоненты версии Windows EXE не должны превышать 65535."
+            }
           }
 
           $tag = "v$version"
-
           $remoteTag = @(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")
-          if ($LASTEXITCODE -ne 0) {
-            throw "Не удалось проверить наличие тега $tag."
-          }
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось проверить тег $tag." }
           $tagExists = $remoteTag.Count -gt 0
-          $tagCommit = $null
           if ($tagExists) {
-            $peeledTag = $remoteTag | Where-Object { $_ -match "\^\{\}$" } | Select-Object -First 1
-            if ($peeledTag) {
-              $tagCommit = ($peeledTag -split "\s+")[0]
-            } else {
-              $tagCommit = (($remoteTag | Select-Object -First 1) -split "\s+")[0]
+            $tagLine = $remoteTag | Where-Object { $_ -match '\^\{\}$' } | Select-Object -First 1
+            if (-not $tagLine) { $tagLine = $remoteTag[0] }
+            $tagCommit = ($tagLine -split '\s+')[0]
+            if ($tagCommit -ne $env:GITHUB_SHA) {
+              throw "Тег $tag уже указывает на другой коммит."
             }
-            if ($tagCommit -ne "${{ github.sha }}") {
-              throw "Тег $tag уже существует и указывает на другой коммит."
-            }
-            Write-Host "Tag $tag already points to this commit; reusing it."
           }
 
-          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "tag_exists=$tagExists" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Release version: $version"
-          Write-Host "Tag: $tag"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "tag_exists=$tagExists" >> $env:GITHUB_OUTPUT
+          "prerelease=$($version.Split('+')[0].Contains('-').ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
-      - name: Create release tag
-        if: steps.meta.outputs.tag_exists != 'True'
-        shell: pwsh
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Apply release version
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = "${{ steps.meta.outputs.tag }}"
+          $version = $env:RELEASE_VERSION
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          $manifestPath = Join-Path $PWD "Cargo.toml"
+          $manifest = [System.IO.File]::ReadAllText($manifestPath)
+          $manifestPattern = [regex]'(?m)^(version\s*=\s*")[^"]+("\s*)$'
+          if (-not $manifestPattern.IsMatch($manifest)) { throw "Не найдена версия в Cargo.toml." }
+          $manifest = $manifestPattern.Replace($manifest, "`${1}$version`${2}", 1)
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a $tag -m "ZPRT App ${{ steps.meta.outputs.version }}"
-          git push origin $tag
+          $lockPath = Join-Path $PWD "Cargo.lock"
+          $lock = [System.IO.File]::ReadAllText($lockPath)
+          $lockPattern = [regex]'(?m)(^name = "zprt-slint"\r?\nversion = ")[^"]+(")'
+          if ($lockPattern.Matches($lock).Count -ne 1) { throw "Не найден пакет приложения в Cargo.lock." }
+          $lock = $lockPattern.Replace($lock, "`${1}$version`${2}", 1)
+          [System.IO.File]::WriteAllText($manifestPath, $manifest, $utf8)
+          [System.IO.File]::WriteAllText($lockPath, $lock, $utf8)
 
-      - name: Apply release version to build files
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $version = "${{ steps.meta.outputs.version }}"
-
-          $tauriConfigPath = "src-tauri/tauri.conf.json"
-          $tauriConfig = Get-Content $tauriConfigPath -Raw | ConvertFrom-Json
-          $tauriConfig.version = $version
-          $tauriConfig | ConvertTo-Json -Depth 100 | Set-Content $tauriConfigPath -Encoding utf8
-
-          npm version $version --no-git-tag-version --allow-same-version
-
-          $cargoTomlPath = "src-tauri/Cargo.toml"
-          $cargoToml = Get-Content $cargoTomlPath -Raw
-          $cargoVersionPattern = [regex]'(?m)^(version\s*=\s*")[^"]+(")'
-          $cargoToml = $cargoVersionPattern.Replace(
-            $cargoToml,
-            "`${1}$version`${2}",
-            1
-          )
-          Set-Content $cargoTomlPath $cargoToml -Encoding utf8
-
-          $cargoLockPath = "src-tauri/Cargo.lock"
-          $cargoLock = Get-Content $cargoLockPath -Raw
-          $appPackagePattern = [regex]'(?ms)(\[\[package\]\]\r?\nname = "zprt-app"\r?\nversion = ")[^"]+(")'
-          $cargoLock = $appPackagePattern.Replace(
-            $cargoLock,
-            "`${1}$version`${2}",
-            1
-          )
-          Set-Content $cargoLockPath $cargoLock -Encoding utf8
-
-          $packageVersion = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
-          $packageLock = Get-Content "package-lock.json" -Raw | ConvertFrom-Json -AsHashtable
-          $packageLockVersion = $packageLock["version"]
-          $packageLockRootVersion = $packageLock["packages"][""]["version"]
-          $tauriVersion = (Get-Content $tauriConfigPath -Raw | ConvertFrom-Json).version
-          $cargoVersion = (
-            [regex]::Match((Get-Content $cargoTomlPath -Raw), '(?m)^version\s*=\s*"([^"]+)"')
-          ).Groups[1].Value
-          $cargoLockVersion = $appPackagePattern.Match(
-            (Get-Content $cargoLockPath -Raw)
-          ).Groups[0].Value -replace '(?s).*version = "([^"]+)".*', '$1'
-
-          $resolvedVersions = @(@(
-            $tauriVersion,
-            $packageVersion,
-            $packageLockVersion,
-            $packageLockRootVersion,
-            $cargoVersion,
-            $cargoLockVersion
-          ) | Select-Object -Unique)
-
-          if ($resolvedVersions.Count -ne 1 -or $resolvedVersions[0] -ne $version) {
-            throw "Версии файлов сборки не синхронизированы: $($resolvedVersions -join ', ')"
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось проверить Cargo metadata." }
+          $package = @($metadata.packages | Where-Object { $_.name -eq "zprt-slint" })
+          if ($package.Count -ne 1 -or $package[0].version -ne $version) {
+            throw "Версия пакета не совпадает с версией релиза."
           }
 
-          Write-Host "Build files use version $version"
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
 
-      - name: Build portable EXE (Tauri)
-        run: npx tauri build --no-bundle
+      - name: Build portable EXE
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc --bin zprt-app
 
       - name: Prepare release assets
-        id: assets
-        shell: pwsh
-        env:
-          RELEASE_DESCRIPTION: ${{ github.event.inputs.description }}
         run: |
           $ErrorActionPreference = "Stop"
-          $version = "${{ steps.meta.outputs.version }}"
-          $tag = "${{ steps.meta.outputs.tag }}"
-          $repo = "${{ github.repository }}"
-          $releaseNotes = "$env:RELEASE_DESCRIPTION".Trim()
-          $assetDir = "release-assets"
-          $exeSource = "src-tauri\target\release\zprt-app.exe"
-          $exeName = "zprt-app.exe"
+          $source = "target/x86_64-pc-windows-msvc/release/zprt-app.exe"
+          if (-not (Test-Path -LiteralPath $source)) { throw "Не найден $source." }
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item -LiteralPath $source -Destination release-assets/zprt-app.exe
+          $hash = (Get-FileHash -LiteralPath release-assets/zprt-app.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  *zprt-app.exe" | Set-Content -LiteralPath release-assets/SHA256SUMS.txt -Encoding ascii
 
-          if (-not (Test-Path $exeSource)) {
-            throw "Не найден файл $exeSource"
-          }
+      - name: Create release tag after successful build
+        if: steps.meta.outputs.tag_exists != 'True'
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a $env:RELEASE_TAG -m "ZPRT App $env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось создать тег." }
+          git push origin $env:RELEASE_TAG
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось отправить тег." }
 
-          New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
-          Copy-Item $exeSource (Join-Path $assetDir $exeName) -Force
-
-          $exePath = Join-Path $assetDir $exeName
-          $hash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLower()
-
-          $downloadUrl = "https://github.com/$repo/releases/download/$tag/$exeName"
-          $notesJson = $releaseNotes | ConvertTo-Json -Compress
-
-          @"
-          {
-            "version": "$version",
-            "url": "$downloadUrl",
-            "sha256": "$hash",
-            "notes": $notesJson
-          }
-          "@ | Set-Content -Path (Join-Path $assetDir "release-info.json") -Encoding utf8
-
-          "$hash  *$exeName" | Set-Content -Path (Join-Path $assetDir "SHA256SUMS.txt") -Encoding ascii
-
-          "asset_dir=$assetDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-      - name: Create GitHub Release (draft optional)
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: ZPRT App ${{ steps.meta.outputs.version }}
-          draft: ${{ github.event.inputs.draft == 'true' }}
-          body: ${{ github.event.inputs.description }}
-          generate_release_notes: ${{ github.event.inputs.description == '' }}
+          draft: ${{ inputs.draft }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          body: ${{ inputs.description }}
+          generate_release_notes: ${{ inputs.description == '' }}
+          fail_on_unmatched_files: true
           files: |
-            ${{ steps.assets.outputs.asset_dir }}/zprt-app.exe
-            ${{ steps.assets.outputs.asset_dir }}/release-info.json
-            ${{ steps.assets.outputs.asset_dir }}/SHA256SUMS.txt
+            release-assets/zprt-app.exe
+            release-assets/SHA256SUMS.txt
