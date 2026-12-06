@@ -1,0 +1,20 @@
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgctxt "TextEditBase"
+msgid "Cut"
+msgstr "Вырезать"
+
+msgctxt "TextEditBase"
+msgid "Copy"
+msgstr "Копировать"
+
+msgctxt "TextEditBase"
+msgid "Paste"
+msgstr "Вставить"
+
+msgctxt "TextEditBase"
+msgid "Select All"
+msgstr "Выделить всё"

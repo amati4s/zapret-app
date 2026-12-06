@@ -1,0 +1,29 @@
+[package]
+name = "zprt-slint"
+version = "2.0.0"
+edition = "2021"
+
+[[bin]]
+name = "zprt-app"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+slint = { version = "=1.17.0", default-features = false, features = ["std", "backend-winit", "unstable-winit-030", "renderer-software", "accessibility", "compat-1-2"] }
+sysinfo = { version = "0.32", default-features = false, features = ["system"] }
+
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tempfile = "3"
+tray-icon = { version = "=0.26.1", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+slint-build = "=1.17.0"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"

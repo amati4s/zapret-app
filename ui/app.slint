@@ -1,0 +1,525 @@
+import { Button, ComboBox, Switch, TextEdit } from "std-widgets.slint";
+
+component Title inherits Text {
+    color: #f5f5f5;
+    font-size: 28px;
+    font-weight: 600;
+}
+component Label inherits Text {
+    color: #f5f5f5;
+    font-size: 16px;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+component Detail inherits Text {
+    color: #c7c7c7;
+    font-size: 14px;
+    wrap: word-wrap;
+    vertical-alignment: center;
+}
+component Surface inherits Rectangle {
+    background: #2a2a2a;
+    border-color: #313131;
+    border-width: 1px;
+    border-radius: 8px;
+}
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> selected;
+    callback activated();
+    height: 36px;
+    border-radius: 4px;
+    background: root.selected ? #303030 : pointer.has-hover ? #292929 : transparent;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: #d0d0d0;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.activated(); }
+
+    Rectangle {
+        x: 0px;
+        width: 3px;
+        height: 16px;
+        border-radius: 2px;
+        background: root.selected ? #60cdff : transparent;
+    }
+    Image {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        image-fit: contain;
+        source: root.icon;
+    }
+    Text {
+        x: 40px;
+        height: parent.height;
+        color: #f5f5f5;
+        font-size: 14px;
+        vertical-alignment: center;
+        text: root.label;
+    }
+    focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        pointer := TouchArea {
+            clicked => { root.activated(); }
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.activated();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+component SettingRow inherits Surface {
+    in property <string> heading;
+    in property <string> description;
+    in property <string> action;
+    in property <bool> available;
+    in property <bool> toggle;
+    in-out property <bool> checked;
+    in property <bool> toggle-enabled: true;
+    callback toggled(bool);
+    callback activated();
+    min-height: 76px;
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Label { text: root.heading; }
+            Detail { text: root.description; }
+        }
+        if root.toggle: Switch {
+            checked <=> root.checked;
+            enabled: root.toggle-enabled;
+            toggled => { root.toggled(self.checked); }
+            accessible-label: root.heading;
+        }
+        if root.action != "": Button {
+            text: root.action;
+            enabled: root.available;
+            clicked => { root.activated(); }
+        }
+    }
+}
+
+export component Dashboard inherits Window {
+    title: "ZPRT App";
+    icon: @image-url("icons/zprt.png");
+    preferred-width: 740px;
+    preferred-height: 540px;
+    min-width: 660px;
+    min-height: 520px;
+    background: root.restore-frame ? #202021 : #202020;
+    in property <bool> restore-frame;
+    default-font-family: "Segoe UI";
+
+    callback tray-state-changed();
+    changed running => { root.tray-state-changed(); }
+    changed loading => { root.tray-state-changed(); }
+    changed version-busy => { root.tray-state-changed(); }
+    changed bypass-busy => { root.tray-state-changed(); }
+    changed external-running => { root.tray-state-changed(); }
+    changed strategies => { root.tray-state-changed(); }
+    changed version => { root.tray-state-changed(); }
+    changed selected-strategy => { root.tray-state-changed(); }
+
+    in property <bool> running;
+    in property <bool> external-running;
+    in property <string> external-description;
+    in property <string> external-identity;
+    private property <string> confirm-external;
+    callback stop-external(string);
+    in property <bool> bypass-busy;
+    in property <string> bypass-message;
+    in property <[string]> strategy-files;
+    callback open-version-folder();
+    callback open-service-menu();
+    callback toggle-bypass();
+    callback restart-bypass();
+    callback save-strategy(string);
+    in property <bool> loading;
+    in property <string> version;
+    in property <string> app-version;
+    in property <[string]> strategies;
+    in-out property <int> selected-strategy: -1;
+    in property <string> message;
+    in property <[string]> lists;
+    in property <[string]> installed;
+    in property <string> latest-version;
+    in property <bool> latest-installed;
+    in property <bool> latest-blocked;
+    in property <bool> version-busy;
+    in property <string> version-message;
+    in-out property <int> version-index: -1;
+    callback check-version();
+    private property <string> release-notes-message;
+    callback install-version();
+    callback select-version(string);
+    in-out property <bool> autostart-app;
+    in-out property <bool> autostart-bypass;
+    in property <bool> autostart-busy: true;
+    in property <string> autostart-message;
+    callback set-app-autostart(bool);
+    callback set-bypass-autostart(bool);
+    in-out property <bool> notifications: true;
+    callback set-notifications(bool);
+    in property <bool> checking-updates;
+    in property <bool> update-available;
+    in property <string> update-error;
+    private property <int> page: 0;
+    out property <bool> journal-open: root.page == 5;
+    in property <string> journal-text;
+    private property <int> list-index: 0;
+    in property <[string]> drafts;
+    in property <[bool]> list-errors;
+    in property <bool> list-saving;
+    in-out property <string> list-message;
+    private property <bool> list-ready: root.list-index >= 0 && root.list-index < root.list-errors.length && !root.list-errors[root.list-index];
+    private property <bool> list-dirty: root.list-ready && root.drafts[root.list-index] != root.lists[root.list-index];
+    callback save-list(int);
+    callback edit-list(int, string);
+
+    HorizontalLayout {
+        Rectangle {
+            width: 172px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                NavItem { label: "Обход"; icon: @image-url("icons/bypass.svg"); selected: root.page == 0; activated => { root.page = 0; } }
+                NavItem { label: "Списки"; icon: @image-url("icons/lists.svg"); selected: root.page == 1; activated => { root.page = 1; } }
+                NavItem { label: "Журнал"; icon: @image-url("icons/journal.svg"); selected: root.journal-open; activated => { root.page = 5; } }
+                Rectangle { vertical-stretch: 1; }
+                NavItem { label: "Настройки"; icon: @image-url("icons/settings.svg"); selected: root.page >= 2 && !root.journal-open; activated => { root.page = 2; } }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+
+            if root.page == 0: VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Title { text: "Обход"; }
+                if root.update-available: SettingRow {
+                    heading: "Доступно обновление обхода";
+                    description: "Версия " + root.latest-version;
+                    action: "Посмотреть";
+                    available: true;
+                    activated => { root.page = 4; }
+                }
+                Surface {
+                    if !root.loading && root.running: Rectangle {
+                        x: 0px;
+                        y: (parent.height - self.height) / 2;
+                        width: 3px;
+                        height: 20px;
+                        border-radius: 2px;
+                        background: #6ccb9a;
+                    }
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Label { text: root.loading ? "Проверяем состояние…" : root.running ? "Обход запущен" : "Обход выключен"; }
+                        }
+                        if !root.loading && root.running: Button {
+                            text: "Перезапустить"; enabled: !root.bypass-busy && !root.version-busy && !root.external-running && root.selected-strategy >= 0; clicked => { root.restart-bypass(); }
+                        }
+                        if !root.loading: Button {
+                            text: root.running ? "Выключить" : "Включить"; primary: !root.running; enabled: !root.bypass-busy && !root.version-busy && (root.running || (!root.external-running && root.selected-strategy >= 0)); clicked => { root.toggle-bypass(); }
+                        }
+                    }
+                }
+                Surface {
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Label { text: "Стратегия"; }
+                        }
+                        ComboBox {
+                            preferred-width: 220px;
+                            model: root.strategies;
+                            current-index <=> root.selected-strategy;
+                            enabled: !root.loading && !root.bypass-busy && !root.version-busy && root.strategies.length > 0;
+                            selected => {
+                                if (root.selected-strategy >= 0 && root.selected-strategy < root.strategy-files.length) {
+                                    root.save-strategy(root.strategy-files[root.selected-strategy]);
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.version != "": Surface {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        Label { text: "Активная версия - " + root.version; }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            Button {
+                                text: "Открыть папку";
+                                enabled: !root.loading && !root.version-busy;
+                                clicked => { root.open-version-folder(); }
+                            }
+                            Button {
+                                text: "Служебное меню Zapret";
+                                enabled: !root.loading && !root.version-busy;
+                                clicked => { root.open-service-menu(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                if root.external-running: Surface {
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        Label { text: "Другой экземпляр обхода уже запущен"; }
+                        Detail {
+                            text: root.confirm-external == root.external-identity
+                                ? "Остановить указанные процессы? В другой программе обход может перестать работать."
+                                : "Чтобы запустить обход здесь, остановите другой экземпляр.";
+                        }
+                        TextEdit {
+                            text: root.external-description;
+                            read-only: true;
+                            wrap: char-wrap;
+                            height: 80px;
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            if root.confirm-external == root.external-identity: Button {
+                                text: "Отмена";
+                                clicked => { root.confirm-external = ""; }
+                            }
+                            Button {
+                                text: root.confirm-external == root.external-identity ? "Подтвердить остановку" : "Остановить другой экземпляр";
+                                enabled: !root.loading && !root.bypass-busy && !root.version-busy;
+                                clicked => {
+                                    if (root.confirm-external == root.external-identity) {
+                                        root.stop-external(root.confirm-external);
+                                        root.confirm-external = "";
+                                    } else {
+                                        root.confirm-external = root.external-identity;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.bypass-busy: Detail { text: "Применяем изменения…"; }
+                if root.bypass-message != "": Detail { text: root.bypass-message; }
+                if root.message != "": Detail { text: root.message; }
+            }
+
+            if root.page == 1: VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Title { text: "Списки"; }
+                ComboBox {
+                    model: ["Сайты для обхода", "Исключения доменов", "Исключения IP"];
+                    current-index <=> root.list-index;
+                }
+                Detail {
+                    text: root.list-index == 0 ? "Домены, для которых применяется обход." :
+                          root.list-index == 1 ? "Домены, которые нужно исключить из обхода." :
+                          "IP-адреса и подсети, которые нужно исключить из обхода.";
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    for index in 3: TextEdit {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: index == root.list-index;
+                        text: index < root.drafts.length ? root.drafts[index] : "";
+                        read-only: !root.list-ready || root.list-saving;
+                        edited => {
+                            root.edit-list(index, self.text);
+                            root.list-message = "";
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    Detail {
+                        text: root.list-message != "" ? root.list-message :
+                            root.list-saving ? "Сохраняем…" :
+                            root.list-index >= 0 && root.list-index < root.list-errors.length && root.list-errors[root.list-index] ? "Не удалось открыть список." :
+                            root.list-dirty ? "Есть несохранённые изменения" : "";
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Сохранить";
+                        primary: true;
+                        enabled: root.list-dirty && !root.list-saving;
+                        clicked => { root.save-list(root.list-index); }
+                    }
+                }
+            }
+
+            if root.journal-open: VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Title { text: "Журнал"; }
+                if root.journal-text == "": Detail { text: "Записей пока нет."; }
+                if root.journal-text != "": TextEdit {
+                    text: root.journal-text;
+                    read-only: true;
+                    wrap: char-wrap;
+                    vertical-stretch: 1;
+                }
+                Rectangle { vertical-stretch: root.journal-text == "" ? 1 : 0; }
+            }
+
+            if root.page == 2: VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Title { text: "Настройки"; }
+                if root.autostart-message != "": Detail { text: root.autostart-message; }
+                SettingRow {
+                    heading: "Автозапуск ZPRT App";
+                    toggle: true;
+                    checked <=> root.autostart-app;
+                    toggle-enabled: !root.autostart-busy;
+                    toggled(value) => { root.set-app-autostart(value); }
+                    description: "Запуск приложения при входе в Windows";
+                }
+                SettingRow {
+                    heading: "Автозапуск обхода";
+                    toggle: true;
+                    checked <=> root.autostart-bypass;
+                    toggle-enabled: !root.autostart-busy && !root.loading && !root.bypass-busy && !root.version-busy;
+                    toggled(value) => { root.set-bypass-autostart(value); }
+                    description: "Включать обход при запуске ZPRT App";
+                }
+                SettingRow {
+                    heading: "Уведомления Windows";
+                    description: "Сообщать о новых версиях обхода";
+                    toggle: true;
+                    checked <=> root.notifications;
+                    toggled(value) => { root.set-notifications(value); }
+                }
+                SettingRow {
+                    heading: "Обновления и версии";
+                    description: "Версии приложения и компонента обхода";
+                    action: "Открыть";
+                    available: true;
+                    activated => { root.page = 3; }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+
+            if root.page == 3: VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: start;
+                    Button { text: "← Настройки"; clicked => { root.page = 2; } }
+                }
+                Title { text: "Обновления и версии"; }
+                SettingRow {
+                    heading: "ZPRT App";
+                    description: "Версия " + root.app-version;
+                    action: "Обновить";
+                }
+                SettingRow {
+                    heading: "Компонент обхода";
+                    description: root.version == "" ? "Версия неизвестна" : "Версия " + root.version;
+                    action: "Управление";
+                    available: true;
+                    activated => { root.page = 4; }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+
+            if root.page == 4: VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: start;
+                    Button { text: "← Обновления и версии"; clicked => { root.page = 3; } }
+                }
+                Title { text: "Компонент обхода"; }
+                Surface {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        Label { text: "Установленные версии"; }
+                        Detail {
+                            text: root.version == "" ? "Активная версия не выбрана" : "Активная версия - " + root.version;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                model: root.installed;
+                                current-index <=> root.version-index;
+                                enabled: !root.loading && !root.version-busy && !root.bypass-busy && root.installed.length > 0;
+                            }
+                            Button {
+                                text: "Выбрать";
+                                enabled: !root.loading && !root.version-busy && !root.bypass-busy && root.version-index >= 0
+                                    && root.version-index < root.installed.length
+                                    && root.installed[root.version-index] != root.version;
+                                clicked => { root.select-version(root.installed[root.version-index]); }
+                            }
+                        }
+                    }
+                }
+                Surface {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        Label { text: "Обновления"; }
+                        if root.latest-version != "": Detail {
+                            text: "Последняя версия - " + root.latest-version + (root.latest-installed ? " (уже установлена)" : "");
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            Button {
+                                text: root.checking-updates ? "Проверяем…" : "Проверить обновления";
+                                enabled: !root.checking-updates;
+                                clicked => { root.check-version(); }
+                            }
+                            Button {
+                                text: "Список изменений ↗";
+                                clicked => {
+                                    root.release-notes-message = Platform.open-url("https://github.com/Flowseal/zapret-discord-youtube/releases/")
+                                        ? "" : "Не удалось открыть страницу в браузере.";
+                                }
+                            }
+                            if root.latest-version != "" && !root.latest-installed && !root.latest-blocked: Button {
+                                text: "Установить";
+                                primary: true;
+                                enabled: !root.loading && !root.version-busy && !root.bypass-busy && !root.checking-updates;
+                                clicked => { root.install-version(); }
+                            }
+                        }
+                    }
+                }
+                if root.version-message != "": Detail { text: root.version-message; }
+                if root.latest-blocked: Detail { text: "Эта версия обхода несовместима с текущей версией ZPRT App."; }
+                if root.update-error != "": Detail { text: root.update-error; }
+                if root.release-notes-message != "": Detail { text: root.release-notes-message; }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}
