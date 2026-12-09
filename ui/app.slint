@@ -178,6 +178,9 @@ export component Dashboard inherits Window {
     private property <int> page: 0;
     out property <bool> journal-open: root.page == 5;
     in property <string> journal-text;
+    in property <string> journal-message;
+    callback clear-journal();
+    callback copy-journal();
     private property <int> list-index: 0;
     in property <[string]> drafts;
     in property <[bool]> list-errors;
@@ -376,7 +379,14 @@ export component Dashboard inherits Window {
             if root.journal-open: VerticalLayout {
                 padding: 24px;
                 spacing: 16px;
-                Title { text: "Журнал"; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Title { text: "Журнал"; horizontal-stretch: 0; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Очистить журнал"; clicked => { root.clear-journal(); } }
+                    Button { text: "Скопировать"; clicked => { root.copy-journal(); } }
+                }
+                if root.journal-message != "": Detail { text: root.journal-message; }
                 if root.journal-text == "": Detail { text: "Записей пока нет."; }
                 if root.journal-text != "": TextEdit {
                     text: root.journal-text;

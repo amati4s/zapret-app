@@ -22,6 +22,25 @@ pub fn initialize() -> io::Result<()> {
     open().map(drop)
 }
 
+pub fn clear() -> io::Result<()> {
+    let _guard = FILE_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("Journal lock unavailable"))?;
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path()?)
+        .map(drop)
+}
+
+pub fn contents() -> io::Result<String> {
+    let _guard = FILE_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("Journal lock unavailable"))?;
+    fs::read_to_string(path()?)
+}
+
 pub fn error(context: &str, detail: impl std::fmt::Display) {
     let detail = detail.to_string().replace(['\r', '\n'], " ");
     let timestamp = chrono::Local::now().format("%d.%m.%Y %H:%M:%S");

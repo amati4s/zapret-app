@@ -128,6 +128,8 @@ fn activate_window(window: &Dashboard) {
 
 pub fn setup(window: &Dashboard) -> Rc<Timer> {
     let tray = Rc::new(RefCell::new(None::<TrayIcon>));
+    let icon_running = Rc::new(std::cell::Cell::new(None::<bool>));
+    let tooltip_running = Rc::new(std::cell::Cell::new(None::<bool>));
     let weak = window.as_weak();
     TrayIconEvent::set_event_handler(Some(move |event| {
         if matches!(
@@ -163,19 +165,40 @@ pub fn setup(window: &Dashboard) -> Rc<Timer> {
     }));
     let weak = window.as_weak();
     let current = tray.clone();
+    let last_icon_running = icon_running.clone();
+    let last_tooltip_running = tooltip_running.clone();
+    let last_error = RefCell::new(None::<String>);
     window.on_tray_state_changed(move || {
         let Some(window) = weak.upgrade() else { return };
         let current = current.borrow();
         let Some(tray) = current.as_ref() else { return };
         let running = window.get_running();
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            tray.set_icon(Some(icon(running)?))?;
-            tray.set_tooltip(Some(tooltip(running)))?;
-            tray.set_menu(Some(Box::new(menu(&window)?)));
-            Ok(())
-        })();
-        if let Err(error) = result {
-            journal::error("Обновление значка ZPRT в трее", error);
+        let mut errors = Vec::new();
+        if last_icon_running.get() != Some(running) {
+            let result = icon(running)
+                .map_err(|error| error.to_string())
+                .and_then(|icon| tray.set_icon(Some(icon)).map_err(|error| error.to_string()));
+            match result {
+                Ok(()) => last_icon_running.set(Some(running)),
+                Err(error) => errors.push(format!("Картинка значка: {error}")),
+            }
+        }
+        if last_tooltip_running.get() != Some(running) {
+            match tray.set_tooltip(Some(tooltip(running))) {
+                Ok(()) => last_tooltip_running.set(Some(running)),
+                Err(error) => errors.push(format!("Подсказка значка: {error}")),
+            }
+        }
+        match menu(&window) {
+            Ok(menu) => tray.set_menu(Some(Box::new(menu))),
+            Err(error) => errors.push(format!("Меню значка: {error}")),
+        }
+        let error = (!errors.is_empty()).then(|| errors.join("; "));
+        if *last_error.borrow() != error {
+            if let Some(error) = &error {
+                journal::error("Обновление значка ZPRT в трее", error);
+            }
+            *last_error.borrow_mut() = error;
         }
     });
     let current = tray.clone();
@@ -195,6 +218,8 @@ pub fn setup(window: &Dashboard) -> Rc<Timer> {
         match register(&window) {
             Ok(icon) => {
                 *tray.borrow_mut() = Some(icon);
+                icon_running.set(Some(window.get_running()));
+                tooltip_running.set(Some(window.get_running()));
                 if let Some(timer) = timer_weak.upgrade() {
                     timer.stop();
                 }

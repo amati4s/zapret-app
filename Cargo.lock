@@ -5357,8 +5357,6 @@ dependencies = [
 [[package]]
 name = "tray-icon"
 version = "0.26.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f5cc5858ecf9574ddd8f0032a2ff7ffd6f7724d2b81e48b9374984b3fd6ddc9"
 dependencies = [
  "crossbeam-channel",
  "muda 0.21.2",
@@ -6737,6 +6735,7 @@ name = "zprt-slint"
 version = "2.0.0"
 dependencies = [
  "chrono",
+ "clipboard-win",
  "embed-resource",
  "reqwest",
  "semver",

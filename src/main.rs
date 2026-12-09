@@ -800,6 +800,33 @@ fn main() -> Result<(), slint::PlatformError> {
         eprintln!("Initialize journal: {error}");
     }
     let window = Dashboard::new()?;
+    let weak = window.as_weak();
+    window.on_clear_journal(move || {
+        let Some(window) = weak.upgrade() else { return };
+        match journal::clear() {
+            Ok(()) => {
+                window.set_journal_text("".into());
+                window.set_journal_message("".into());
+            }
+            Err(error) => {
+                journal::error("Очистка журнала", error);
+                window.set_journal_message("Не удалось очистить журнал.".into());
+            }
+        }
+    });
+    let weak = window.as_weak();
+    window.on_copy_journal(move || {
+        let Some(window) = weak.upgrade() else { return };
+        let result = journal::contents()
+            .and_then(|text| clipboard_win::set_clipboard_string(&text).map_err(io::Error::other));
+        match result {
+            Ok(()) => window.set_journal_message("Журнал скопирован.".into()),
+            Err(error) => {
+                journal::error("Копирование журнала", error);
+                window.set_journal_message("Не удалось скопировать журнал.".into());
+            }
+        }
+    });
     repaint_invalidated_window(&window);
     let weak = window.as_weak();
     window.on_open_version_folder(move || {
