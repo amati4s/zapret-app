@@ -79,6 +79,7 @@ component SettingRow inherits Surface {
     in property <string> heading;
     in property <string> description;
     in property <string> action;
+    in property <bool> primary-action;
     in property <bool> available;
     in property <bool> toggle;
     in-out property <bool> checked;
@@ -105,6 +106,7 @@ component SettingRow inherits Surface {
         }
         if root.action != "": Button {
             text: root.action;
+            primary: root.primary-action;
             enabled: root.available;
             clicked => { root.activated(); }
         }
@@ -154,6 +156,7 @@ export component Dashboard inherits Window {
     in property <string> message;
     in property <[string]> lists;
     in property <[string]> installed;
+    private property <bool> needs-installation: !root.loading && root.message == "" && root.version == "" && root.installed.length == 0;
     in property <string> latest-version;
     in property <bool> latest-installed;
     in property <bool> latest-blocked;
@@ -212,14 +215,22 @@ export component Dashboard inherits Window {
                 padding: 24px;
                 spacing: 16px;
                 Title { text: "Обход"; }
-                if root.update-available: SettingRow {
+                if root.update-available && !root.needs-installation: SettingRow {
                     heading: "Доступно обновление обхода";
                     description: "Версия " + root.latest-version;
                     action: "Посмотреть";
                     available: true;
                     activated => { root.page = 4; }
                 }
-                Surface {
+                if root.needs-installation: SettingRow {
+                    heading: "Компонент обхода не установлен";
+                    description: "Установите Zapret, чтобы включить обход.";
+                    action: "Установить";
+                    primary-action: true;
+                    available: true;
+                    activated => { root.page = 4; }
+                }
+                if !root.needs-installation: Surface {
                     if !root.loading && root.running: Rectangle {
                         x: 0px;
                         y: (parent.height - self.height) / 2;
@@ -240,11 +251,11 @@ export component Dashboard inherits Window {
                             text: "Перезапустить"; enabled: !root.bypass-busy && !root.version-busy && !root.external-running && root.selected-strategy >= 0; clicked => { root.restart-bypass(); }
                         }
                         if !root.loading: Button {
-                            text: root.running ? "Выключить" : "Включить"; primary: !root.running; enabled: !root.bypass-busy && !root.version-busy && (root.running || (!root.external-running && root.selected-strategy >= 0)); clicked => { root.toggle-bypass(); }
+                            text: root.running ? "Выключить" : "Включить"; primary: !root.running; enabled: !root.bypass-busy && !root.version-busy && (root.running || (!root.external-running && root.version != "" && root.selected-strategy >= 0 && root.selected-strategy < root.strategy-files.length)); clicked => { root.toggle-bypass(); }
                         }
                     }
                 }
-                Surface {
+                if !root.needs-installation: Surface {
                     HorizontalLayout {
                         padding: 16px;
                         spacing: 16px;
@@ -266,7 +277,7 @@ export component Dashboard inherits Window {
                         }
                     }
                 }
-                if root.version != "": Surface {
+                if root.version != "" && !root.needs-installation: Surface {
                     VerticalLayout {
                         padding: 16px;
                         spacing: 8px;
